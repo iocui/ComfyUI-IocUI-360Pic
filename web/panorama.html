@@ -1,0 +1,1141 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>IocUI 360° 全景预览</title>
+
+<script type="importmap">
+{
+    "imports": {
+        "three": "./vendor/three/build/three.module.js",
+        "three/addons/": "./vendor/three/examples/jsm/"
+    }
+}
+</script>
+
+<style>
+    :root {
+        --bg: #181817;
+        --panel: #242424;
+        --panel-2: #2c2c2c;
+        --line: rgba(255, 255, 255, 0.10);
+        --text: #e8e8e8;
+        --muted: #a8a8a8;
+        --accent: #2f7bd6;
+        --accent-hover: #3c8ae8;
+        --danger: #a83232;
+        --danger-hover: #c33d3d;
+        --radius: 5px;
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        overflow: hidden;
+        background: var(--bg);
+        color: var(--text);
+        font-family: ui-sans-serif, "PingFang SC", "Microsoft YaHei", sans-serif;
+        font-size: 12px;
+    }
+
+    button, input, select { font: inherit; }
+    button { cursor: pointer; }
+    button:disabled { cursor: not-allowed; opacity: 0.5; }
+    .hidden { display: none !important; }
+
+    .shell { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+
+    .tabs {
+        display: flex;
+        flex: 0 0 auto;
+        align-items: center;
+        gap: 4px;
+        padding: 4px 6px;
+        border-bottom: 1px solid var(--line);
+        background: var(--panel);
+    }
+    .tab {
+        padding: 5px 12px;
+        border: 1px solid transparent;
+        border-radius: var(--radius);
+        background: transparent;
+        color: var(--muted);
+    }
+    .tab:hover { background: rgba(255, 255, 255, 0.06); color: var(--text); }
+    .tab.active { border-color: var(--accent); background: rgba(47, 123, 214, 0.22); color: #fff; }
+    .tabs-spacer { flex: 1; }
+    .node-badge { color: var(--muted); font-size: 11px; }
+
+    .original-panel {
+        display: flex;
+        flex: 1 1 auto;
+        min-height: 0;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        padding: 12px;
+        background: #141414;
+        overflow: hidden;
+    }
+    .original-frame {
+        display: flex;
+        flex: 1 1 auto;
+        min-height: 0;
+        width: 100%;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: #0b0b0b;
+    }
+    #original-image { display: block; max-width: 100%; max-height: 100%; object-fit: contain; cursor: zoom-in; }
+    .original-empty {
+        padding: 20px;
+        text-align: center;
+        line-height: 1.8;
+        color: var(--muted);
+    }
+    .original-size { color: var(--muted); font-variant-numeric: tabular-nums; }
+
+    .viewer { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+    #canvas-container { position: absolute; inset: 0; overflow: hidden; cursor: grab; background: #0d0d0d; }
+    #canvas-container:active { cursor: grabbing; }
+    /* The renderer is resized with updateStyle=false, so its backing store is
+       devicePixelRatio times the layout size.  Pin the CSS box to the container
+       or the canvas overflows past the viewer (covering the footer and leaking
+       out below the busy overlay). */
+    #canvas-container > canvas { display: block; width: 100% !important; height: 100% !important; }
+    .viewer-empty {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-items: center;
+        text-align: center;
+        color: var(--muted);
+        padding: 20px;
+        line-height: 1.8;
+    }
+    /* The "this browser cannot export video" hint replaces the waiting copy, so
+       it should read as a warning rather than as a neutral empty state. */
+    .viewer-empty.unsupported { color: #d9b177; }
+    .viewer-empty.unsupported strong {
+        display: block;
+        margin-bottom: 2px;
+        color: #eec48a;
+        font-weight: 600;
+    }
+    .icon-btn {
+        min-width: 26px;
+        height: 24px;
+        padding: 0 6px;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.04);
+        color: var(--text);
+    }
+    .icon-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
+
+    .controls {
+        position: absolute;
+        left: 50%;
+        bottom: 8px;
+        z-index: 4;
+        transform: translateX(-50%);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        align-items: center;
+        gap: 5px;
+        width: min(calc(100% - 16px), 760px);
+        padding: 6px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: rgba(20, 20, 20, 0.78);
+        backdrop-filter: blur(6px);
+    }
+    .tool-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-height: 28px;
+        padding: 4px 9px;
+        border: 1px solid var(--line);
+        border-radius: 4px;
+        background: rgba(255, 255, 255, 0.04);
+        color: var(--text);
+        white-space: nowrap;
+    }
+    .tool-btn:hover:not(:disabled) { background: rgba(255, 255, 255, 0.12); }
+    .tool-btn.primary { border-color: rgba(47, 123, 214, 0.8); background: var(--accent); color: #fff; }
+    .tool-btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .tool-btn.active { border-color: var(--accent); background: rgba(47, 123, 214, 0.35); }
+    .speed { display: flex; flex-direction: column; gap: 2px; min-width: 118px; padding: 0 6px; color: var(--muted); font-size: 11px; }
+    .speed strong { color: #fff; font-variant-numeric: tabular-nums; }
+    .speed input { width: 100%; accent-color: var(--accent); }
+
+    .footer {
+        display: flex;
+        flex: 0 0 auto;
+        align-items: center;
+        gap: 8px;
+        padding: 5px 8px;
+        border-top: 1px solid var(--line);
+        background: var(--panel);
+    }
+    .status { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted); }
+    .status.error { color: #ff8a8a; }
+    .status.ok { color: #8fd694; }
+
+    .overlay {
+        position: absolute;
+        inset: 0;
+        z-index: 10;
+        display: grid;
+        place-items: center;
+        background: rgba(12, 12, 12, 0.75);
+        backdrop-filter: blur(4px);
+    }
+    .progress-box { width: min(320px, 86%); padding: 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); text-align: center; }
+    .spinner { width: 26px; height: 26px; margin: 0 auto 12px; border: 2px solid rgba(255,255,255,0.2); border-top-color: var(--accent); border-radius: 50%; animation: spin 800ms linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .track { height: 4px; margin-top: 12px; overflow: hidden; border-radius: 99px; background: rgba(255,255,255,0.14); }
+    .bar { width: 0; height: 100%; background: var(--accent); transition: width 100ms linear; }
+
+    .settings {
+        position: absolute;
+        right: 6px;
+        bottom: 42px;
+        z-index: 12;
+        width: 240px;
+        padding: 10px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        background: var(--panel-2);
+        box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+    }
+    .settings label { display: grid; grid-template-columns: 1fr 78px; align-items: center; gap: 6px; margin-bottom: 7px; color: var(--muted); }
+    .settings input { width: 100%; padding: 4px 6px; border: 1px solid var(--line); border-radius: 4px; background: #1a1a1a; color: var(--text); }
+    .settings .hint { margin: 8px 0 0; color: #888; font-size: 11px; line-height: 1.5; }
+
+    input[type=file] { display: none; }
+</style>
+</head>
+<body>
+<div class="shell">
+    <nav class="tabs">
+        <button id="tab-original" class="tab" type="button">查看原图</button>
+        <button id="tab-browser" class="tab active" type="button">全景浏览器</button>
+        <span class="tabs-spacer"></span>
+        <span id="node-badge" class="node-badge" title="当前节点 ID"></span>
+    </nav>
+
+    <section id="panel-original" class="original-panel hidden">
+        <div class="original-frame">
+            <div id="original-empty" class="original-empty">未加载全景图<br>运行工作流后，这里会显示原始 360° 全景图。</div>
+            <img id="original-image" class="hidden" alt="原始全景图">
+        </div>
+        <div id="original-size" class="original-size">未加载图片</div>
+    </section>
+
+    <section id="panel-browser" class="viewer">
+        <div id="canvas-container"></div>
+        <div id="viewer-empty" class="viewer-empty">等待节点输入全景图<br>运行工作流后，这里会显示 360° 全景预览。</div>
+
+        <div class="controls" id="controls-panel">
+            <button id="btn-shot" class="tool-btn primary hidden" type="button" title="截取当前视角并作为 IMAGE 输出">当前视角截图</button>
+            <button id="btn-auto" class="tool-btn hidden" type="button" title="每隔45度截取一张，共8张，作为 IMAGE 输出">自动截图 8 张</button>
+            <button id="btn-rotate" class="tool-btn" type="button" title="开启/关闭自动环绕">自动旋转</button>
+            <button id="btn-reset" class="tool-btn" type="button" title="复位视角：回到默认朝向与默认焦距">复位视角</button>
+            <button id="btn-video" class="tool-btn primary hidden" type="button" title="录制完整360度旋转视频并作为 VIDEO 输出">导出视频</button>
+            <label class="speed" title="旋转速度，同时决定视频时长">
+                <span>速度 <strong id="speed-value">60°/s</strong></span>
+                <input id="speed" type="range" min="3" max="60" step="1" value="60">
+            </label>
+        </div>
+
+        <div id="loading-overlay" class="overlay hidden">
+            <div class="progress-box">
+                <div class="spinner"></div>
+                <p id="loading-text" style="margin:0">正在处理...</p>
+                <div id="loading-track" class="track hidden"><div id="loading-bar" class="bar"></div></div>
+                <button id="btn-cancel" class="tool-btn hidden" type="button" style="margin-top:10px">取消导出</button>
+            </div>
+        </div>
+
+        <div id="settings" class="settings hidden">
+            <label>截图宽度 <input id="cfg-shot-w" type="number" min="640" max="4096" step="1" value="1920"></label>
+            <label>截图高度 <input id="cfg-shot-h" type="number" min="360" max="2160" step="1" value="1080"></label>
+            <label>截图质量 <input id="cfg-quality" type="number" min="10" max="100" step="1" value="95"></label>
+            <label>视频宽度 <input id="cfg-video-w" type="number" min="640" max="4096" step="1" value="1920"></label>
+            <label>视频高度 <input id="cfg-video-h" type="number" min="360" max="2160" step="1" value="1080"></label>
+            <label>视频帧率 <input id="cfg-fps" type="number" min="10" max="60" step="1" value="30"></label>
+            <p class="hint">截图/视频参数设置</p>
+        </div>
+    </section>
+
+    <footer class="footer">
+        <span id="status" class="status">就绪</span>
+        <button id="btn-settings" class="icon-btn" type="button" title="输出设置">⚙</button>
+    </footer>
+</div>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+const $ = (id) => document.getElementById(id);
+
+const els = {
+    tabs: { original: $('tab-original'), browser: $('tab-browser') },
+    panelOriginal: $('panel-original'), panelBrowser: $('panel-browser'),
+    originalImage: $('original-image'), originalEmpty: $('original-empty'), originalSize: $('original-size'),
+    nodeBadge: $('node-badge'), status: $('status'),
+    canvas: $('canvas-container'), viewerEmpty: $('viewer-empty'),
+    loading: $('loading-overlay'), loadingText: $('loading-text'),
+    loadingTrack: $('loading-track'), loadingBar: $('loading-bar'), btnCancel: $('btn-cancel'),
+    settings: $('settings'),
+    speed: $('speed'), speedValue: $('speed-value'),
+    btnRotate: $('btn-rotate'), btnReset: $('btn-reset'), controls: $('controls-panel'),
+    btnVideo: $('btn-video'),
+};
+
+const config = { nodeId: '', host: '' };
+const settings = { shotW: 1920, shotH: 1080, quality: 95, videoW: 1920, videoH: 1080, fps: 30 };
+
+let scene, camera, renderer, controls, sphereMaterial, textureLoader;
+let isBusy = false;
+let isCapturing = false;
+let autoRotate = false;
+let rotateSpeed = Number(els.speed.value);
+let videoExport = null;
+let mediaRecorder = null;
+let exportStream = null;
+let exportChunks = [];
+let exportCancelled = false;
+let pendingVideoInfo = null;
+// Content signature of the panorama currently on screen.  The source image can
+// be swapped at any time; comparing signatures (not just the version counter)
+// makes sure a new source always triggers a reload, even after a restart.
+let previewSig = null;
+// True while the "no IMAGE on the input socket" state is on screen, so the
+// poll does not rewrite the empty panels every tick.
+let showingEmpty = false;
+let refreshPromise = null;
+// Bumped every time a new panorama texture finishes loading.
+let panoramaLoadCount = 0;
+// True while a run requested by the extension is in flight; if the panorama
+// changes during that run, the capture it used is stale and must be redone.
+let pendingRunCapture = false;
+// Video export requested for the current run.  Recording starts only after the
+// screenshot for this run is finished (see settleRunActions), so the two never
+// compete for the canvas and the video always shows the panorama this run made.
+let pendingRunVideo = false;
+let runStaleCapture = false;
+let runLoadsBefore = 0;
+let runSettlePromise = null;
+// A button was pressed.  The graph is run once *before* acting so an upstream
+// image change is ingested first — otherwise the shot / recording belongs to
+// the previous panorama, the node drops it, and the button needs a second click.
+let pendingManualAction = null;
+let manualActionTimer = null;
+const clock = new THREE.Clock();
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+
+function postToParent(type, payload = {}) {
+    try { window.parent.postMessage({ source: 'iocui360-panorama', type, ...payload }, '*'); } catch (e) { /* noop */ }
+}
+
+function setStatus(text, kind = 'info') {
+    els.status.textContent = text;
+    els.status.classList.toggle('error', kind === 'error');
+    els.status.classList.toggle('ok', kind === 'ok');
+    postToParent('status', { text });
+}
+
+function setBusy(busy, message = '正在处理...') {
+    isBusy = busy;
+    els.loadingText.textContent = message;
+    els.loading.classList.toggle('hidden', !busy);
+    els.controls.querySelectorAll('button, input').forEach((el) => { el.disabled = busy; });
+    // Re-enabling everything on the way out would resurrect 导出视频 on a
+    // browser that cannot record at all.
+    if (!busy && !videoSupport.ok) els.btnVideo.disabled = true;
+}
+
+function readSettings() {
+    try {
+        const saved = JSON.parse(localStorage.getItem('iocui360-settings') || '{}');
+        Object.assign(settings, saved);
+    } catch (e) { /* ignore */ }
+    $('cfg-shot-w').value = settings.shotW;
+    $('cfg-shot-h').value = settings.shotH;
+    $('cfg-quality').value = settings.quality;
+    $('cfg-video-w').value = settings.videoW;
+    $('cfg-video-h').value = settings.videoH;
+    $('cfg-fps').value = settings.fps;
+}
+
+function saveSettings() {
+    settings.shotW = Math.max(640, Number($('cfg-shot-w').value) || 1920);
+    settings.shotH = Math.max(360, Number($('cfg-shot-h').value) || 1080);
+    settings.quality = Math.min(100, Math.max(10, Number($('cfg-quality').value) || 95)) / 100;
+    settings.videoW = Math.max(640, Number($('cfg-video-w').value) || 1920);
+    settings.videoH = Math.max(360, Number($('cfg-video-h').value) || 1080);
+    settings.fps = Math.min(60, Math.max(10, Number($('cfg-fps').value) || 30));
+    try { localStorage.setItem('iocui360-settings', JSON.stringify(settings)); } catch (e) { /* ignore */ }
+    setStatus(`设置已保存：截图 ${settings.shotW}×${settings.shotH}，视频 ${settings.videoW}×${settings.videoH}@${settings.fps}fps`);
+}
+
+async function apiJson(url, options) {
+    const response = await fetch(url, options);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `HTTP ${response.status}`);
+    return data;
+}
+
+async function commitOutputs(kind = 'image') {
+    try {
+        await apiJson(`${config.host}/iocui360/commit`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ node: config.nodeId, kind }),
+        });
+    } catch (error) {
+        console.warn('commit failed', error);
+    }
+}
+
+function previewUrl() {
+    const params = new URLSearchParams({ node: config.nodeId });
+    return `${config.host}/iocui360/preview?${params.toString()}&v=${Date.now()}`;
+}
+
+function setOriginalImage(url) {
+    const img = els.originalImage;
+    els.originalEmpty.classList.add('hidden');
+    img.classList.remove('hidden');
+    img.onload = () => {
+        els.originalSize.textContent = `${img.naturalWidth} x ${img.naturalHeight}`;
+    };
+    img.onerror = () => {
+        clearOriginalImage('原图加载失败');
+    };
+    els.originalSize.textContent = '加载中...';
+    img.src = url;
+}
+
+// No IMAGE on the input socket yet: never keep a stale picture in the panel,
+// mirror the viewer's empty state instead.
+function clearOriginalImage(message = '未加载全景图') {
+    const img = els.originalImage;
+    img.onload = null;
+    img.onerror = null;
+    img.removeAttribute('src');
+    img.classList.add('hidden');
+    els.originalEmpty.innerHTML = `${message}<br>运行工作流后，这里会显示原始 360° 全景图。`;
+    els.originalEmpty.classList.remove('hidden');
+    els.originalSize.textContent = '未加载图片';
+}
+
+function refreshPreview(force = false) {
+    if (!config.nodeId) {
+        setStatus('等待节点连接…');
+        return Promise.resolve(false);
+    }
+    if (refreshPromise) return refreshPromise;
+    refreshPromise = (async () => {
+        try {
+            const data = await apiJson(`${config.host}/iocui360/state?${new URLSearchParams({ node: config.nodeId })}`);
+            els.nodeBadge.textContent = `节点 ${config.nodeId}`;
+            // Identity of the source panorama.  The signature survives plugin
+            // reloads, so a swapped source image is detected even when the
+            // version counter starts over from 1.
+            const sig = data.preview_sig || `v${data.preview_version}`;
+            if (!force && data.has_preview && sig === previewSig) return true;
+            if (!data.has_preview) {
+                if (!showingEmpty) {
+                    clearOriginalImage();
+                    renderViewerEmpty();
+                    els.viewerEmpty.classList.remove('hidden');
+                    setStatus(videoSupport.ok
+                        ? '等待上游 IMAGE 输入…'
+                        : `当前浏览器不支持视频导出：${videoSupport.reason}`);
+                    showingEmpty = true;
+                }
+                // Forget the identity: whenever a panorama shows up again the
+                // viewer has to load it, even if it is the same image as before.
+                previewSig = null;
+                return false;
+            }
+            showingEmpty = false;
+            const changed = previewSig !== null && sig !== previewSig;
+            const url = previewUrl();
+            setOriginalImage(url);
+            const ok = await loadPanorama(
+                url,
+                changed ? '检测到新的全景图，正在重新加载...' : '正在加载全景图...'
+            );
+            // Remember the identity only after the texture really landed, so a
+            // failed load is retried by the next poll instead of silently
+            // keeping the previous panorama on screen.
+            if (ok) {
+                previewSig = sig;
+            }
+            return ok;
+        } catch (error) {
+            setStatus(`读取节点状态失败：${error.message}`, 'error');
+            return false;
+        } finally {
+            refreshPromise = null;
+        }
+    })();
+    return refreshPromise;
+}
+
+function switchTab(tab) {
+    els.tabs.original.classList.toggle('active', tab === 'original');
+    els.tabs.browser.classList.toggle('active', tab === 'browser');
+    els.panelOriginal.classList.toggle('hidden', tab !== 'original');
+    els.panelBrowser.classList.toggle('hidden', tab !== 'browser');
+    els.settings.classList.add('hidden');
+    if (tab === 'browser') {
+        requestAnimationFrame(resizeRenderer);
+        // The source may have been swapped while the other tab was open.
+        refreshPreview();
+    }
+    postToParent('tab', { tab });
+}
+
+function initThreeJS() {
+    scene = new THREE.Scene();
+    camera = new THREE.PerspectiveCamera(75, 1, 0.1, 1000);
+    camera.position.set(0, 0, 0.1);
+
+    renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.outputEncoding = THREE.sRGBEncoding;
+    els.canvas.appendChild(renderer.domElement);
+
+    controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableZoom = true;
+    controls.enablePan = false;
+    controls.minDistance = 0.1;
+    controls.maxDistance = 100;
+    controls.rotateSpeed = -0.5;
+
+    const geometry = new THREE.SphereGeometry(500, 60, 40);
+    geometry.scale(-1, 1, 1);
+    sphereMaterial = new THREE.MeshBasicMaterial({ color: 0x171310 });
+    scene.add(new THREE.Mesh(geometry, sphereMaterial));
+    textureLoader = new THREE.TextureLoader();
+
+    new ResizeObserver(() => resizeRenderer()).observe(els.canvas);
+    resizeRenderer();
+    animate();
+}
+
+function resizeRenderer() {
+    if (!renderer || isCapturing) return;
+    const width = Math.max(1, els.canvas.clientWidth);
+    const height = Math.max(1, els.canvas.clientHeight);
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+}
+
+function animate() {
+    requestAnimationFrame(animate);
+    const delta = Math.min(clock.getDelta(), 0.1);
+
+    if (videoExport) {
+        const elapsed = performance.now() - videoExport.startTime;
+        const progress = Math.min(elapsed / videoExport.durationMs, 1);
+        const target = Math.PI * 2 * progress;
+        rotateCameraBy(target - videoExport.rotatedAngle);
+        videoExport.rotatedAngle = target;
+        els.loadingText.textContent = `正在导出视频 ${Math.round(progress * 100)}%...`;
+        els.loadingBar.style.width = `${progress * 100}%`;
+        if (progress >= 1) finishVideoExport();
+    } else if (autoRotate && !isBusy && !isCapturing && sphereMaterial.map) {
+        rotateCameraBy(THREE.MathUtils.degToRad(rotateSpeed) * delta);
+    }
+
+    controls?.update();
+    renderer?.render(scene, camera);
+}
+
+const DEFAULT_FOV = 75;
+
+function applyDefaultView() {
+    if (!camera || !controls) return;
+    camera.position.set(0, 0, 0.1);
+    controls.target.set(0, 0, 0);
+    camera.fov = DEFAULT_FOV;
+    camera.updateProjectionMatrix();
+    controls.update();
+    controls.saveState?.();
+}
+
+// Explicit "back to the default framing" action from the controls panel.
+function resetView() {
+    if (!camera || !controls) return;
+    if (autoRotate) toggleAutoRotate();
+    applyDefaultView();
+    setStatus('视角已复位到默认朝向', 'ok');
+}
+
+function loadPanorama(url, message = '正在加载全景图...') {
+    setBusy(true, message);
+    const firstLoad = !sphereMaterial.map;
+    return new Promise((resolve) => {
+        textureLoader.load(
+            url,
+            (texture) => {
+                texture.encoding = THREE.sRGBEncoding;
+                texture.minFilter = THREE.LinearFilter;
+                texture.magFilter = THREE.LinearFilter;
+                sphereMaterial.map?.dispose();
+                sphereMaterial.map = texture;
+                sphereMaterial.color.setHex(0xffffff);
+                sphereMaterial.needsUpdate = true;
+                // A swapped source keeps the current heading (compare the same
+                // viewpoint across images); only the very first load frames the
+                // default view.  Use the 复位视角 button to snap back.
+                if (firstLoad) applyDefaultView();
+                els.viewerEmpty.classList.add('hidden');
+                panoramaLoadCount += 1;
+                setBusy(false);
+                setStatus('全景图已就绪 · 截图/视频将输出到下游节点', 'ok');
+                resolve(true);
+            },
+            undefined,
+            (error) => {
+                console.error('Load panorama failed', error);
+                setBusy(false);
+                setStatus('全景图加载失败', 'error');
+                resolve(false);
+            }
+        );
+    });
+}
+
+// Buttons never act on the picture on screen alone: the node may still hold the
+// PREVIOUS panorama (a new input image is only ingested when the graph runs).
+// So ask the extension for a cheap run of just this node, and act once it has
+// finished — that way the first click already produces the right asset.
+function queueManualAction(kind) {
+    if (isBusy || !sphereMaterial.map) return;
+    pendingManualAction = kind;
+    // Only the 导出视频 button may record.  Any queued video request from an
+    // earlier run is dropped here so a screenshot never drags a 20s recording
+    // along with it.
+    if (kind !== 'video') pendingRunVideo = false;
+    // Standalone preview window (opened with the 🌐 button): there is no
+    // extension to run the graph, so act on what is on screen right away.
+    if (window.parent === window) {
+        runPendingManualAction();
+        return;
+    }
+    setStatus('正在同步全景图（先执行本节点，确保拿到最新图源）…');
+    clearTimeout(manualActionTimer);
+    manualActionTimer = setTimeout(() => {
+        // The sync run never reported back — act anyway rather than hang.
+        console.warn('iocui360: sync run timed out, acting on the current panorama');
+        runPendingManualAction();
+    }, 15000);
+    postToParent('request_sync_run', { kind });
+}
+
+function runPendingManualAction() {
+    if (!pendingManualAction) return Promise.resolve();
+    const kind = pendingManualAction;
+    pendingManualAction = null;
+    clearTimeout(manualActionTimer);
+    manualActionTimer = null;
+    if (kind === 'video') {
+        pendingRunVideo = true;
+        return Promise.resolve();
+    }
+    if (kind === 'auto') return takeAutoShots();
+    return new Promise((resolve) => setTimeout(resolve, 120)).then(() => takeSingleShot());
+}
+
+// One place decides what a finished run needs, always in this order:
+//   1. reload the panorama the run produced;
+//   2. perform a pending button action on that panorama;
+//   3. re-shoot the current view when that run replaced the panorama (the shot
+//      taken before the run belonged to the previous image and was blocked);
+//   4. only then record the video, so the recording shows the new panorama and
+//      never fights the shot for the canvas.
+function settleRunActions() {
+    if (runSettlePromise) return runSettlePromise;
+    runSettlePromise = (async () => {
+        try {
+            do {
+                await refreshPreview(false);
+                await runPendingManualAction();
+                if (runStaleCapture) {
+                    const changed = panoramaLoadCount > runLoadsBefore;
+                    runStaleCapture = false;
+                    if (changed) {
+                        runLoadsBefore = panoramaLoadCount;
+                        setStatus('检测到新的全景图，正在按当前视角重新截图…');
+                        await new Promise((resolve) => setTimeout(resolve, 150));
+                        await takeSingleShot();
+                    }
+                }
+                if (pendingRunVideo) {
+                    pendingRunVideo = false;
+                    await exportForRun();
+                }
+            } while (pendingRunVideo || runStaleCapture || pendingManualAction);
+        } finally {
+            runSettlePromise = null;
+        }
+    })();
+    return runSettlePromise;
+}
+
+function rotateCameraBy(angle) {
+    const offset = camera.position.clone().sub(controls.target);
+    offset.applyAxisAngle(Y_AXIS, angle);
+    camera.position.copy(controls.target).add(offset);
+}
+
+function captureCanvas(width, height) {
+    const state = {
+        pixelRatio: renderer.getPixelRatio(),
+        width: els.canvas.clientWidth,
+        height: els.canvas.clientHeight,
+        aspect: camera.aspect,
+    };
+    renderer.setPixelRatio(1);
+    renderer.setSize(width, height, false);
+    camera.aspect = width / height;
+    camera.updateProjectionMatrix();
+    renderer.render(scene, camera);
+    return state;
+}
+
+function restoreCanvas(state) {
+    renderer.setPixelRatio(state.pixelRatio);
+    renderer.setSize(state.width, state.height, false);
+    camera.aspect = state.aspect;
+    camera.updateProjectionMatrix();
+    resizeRenderer();
+}
+
+function canvasBlob(type, quality) {
+    return new Promise((resolve) => renderer.domElement.toBlob(resolve, type, quality));
+}
+
+async function sendCapture(blob, reset = false) {
+    const headers = {
+        'X-Iocui360-Node': config.nodeId,
+        'Content-Type': blob.type || 'image/jpeg',
+    };
+    if (reset) headers['X-Iocui360-Reset'] = '1';
+    return apiJson(`${config.host}/iocui360/capture`, { method: 'POST', headers, body: blob });
+}
+
+async function takeSingleShot({ commit = true } = {}) {
+    if (isBusy || !sphereMaterial.map) return false;
+    setBusy(true, '正在生成全景预览...');
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    const state = captureCanvas(settings.shotW, settings.shotH);
+    try {
+        const blob = await canvasBlob('image/jpeg', settings.quality);
+        if (!blob) throw new Error('无法生成截图');
+        const data = await sendCapture(blob, true);
+        if (data && data.captures_fresh === false) {
+            // The panorama changed while we were shooting; this shot belongs to
+            // the previous image and the node will not emit it.
+            setStatus('全景图已更新，本次截图已作废，正在重新截图…');
+            return false;
+        }
+        if (commit) await commitOutputs();
+        setStatus(`截图已送入 IMAGE 输出（${settings.shotW}×${settings.shotH}）`, 'ok');
+        return true;
+    } catch (error) {
+        setStatus(`截图输出失败：${error.message}`, 'error');
+        return false;
+    } finally {
+        restoreCanvas(state);
+        setBusy(false);
+    }
+}
+
+// Node/graph run buttons ask us to grab the current camera angle. The node has
+// already run at this point, so reload the (possibly new) panorama first and
+// wait for the texture before shooting, otherwise we would capture the old one.
+async function captureForRun() {
+    try {
+        await refreshPreview(false);
+        // The extension runs the graph again after this returns, so don't
+        // broadcast a second "output_ready" / commit from here.
+        const ok = await takeSingleShot({ commit: false });
+        postToParent('capture_done', { ok });
+    } catch (error) {
+        postToParent('capture_done', { ok: false, error: error.message });
+    }
+}
+
+async function exportForRun() {
+    try {
+        await refreshPreview(false);
+        // Let any in-flight capture / reload finish before taking over the
+        // canvas for a 20s recording.
+        for (let i = 0; i < 80 && (isBusy || refreshPromise); i++) {
+            await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        if (isBusy || !sphereMaterial.map) {
+            setStatus('全景图尚未就绪，本次视频导出已跳过');
+            return;
+        }
+        await startVideoExport();
+    } catch (error) {
+        setStatus(`视频导出失败：${error.message}`, 'error');
+    }
+}
+
+async function takeAutoShots() {
+    if (isBusy || !sphereMaterial.map) return;
+    setBusy(true, '正在生成 8 张环拍...');
+    await new Promise((resolve) => setTimeout(resolve, 40));
+
+    const state = captureCanvas(settings.shotW, settings.shotH);
+    const dir = new THREE.Vector3();
+    camera.getWorldDirection(dir);
+    const baseYaw = Math.atan2(dir.x, dir.z);
+    isCapturing = true;
+    controls.enabled = false;
+    const originalPosition = camera.position.clone();
+
+    try {
+        for (let i = 0; i < 8; i++) {
+            const degree = i * 45;
+            const yaw = baseYaw - THREE.MathUtils.degToRad(degree);
+            camera.position.set(0, 0, 0);
+            camera.lookAt(new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)));
+            renderer.render(scene, camera);
+            const blob = await canvasBlob('image/jpeg', settings.quality);
+            if (!blob) throw new Error('无法生成截图');
+            els.loadingText.textContent = `正在输出环拍 ${i + 1}/8...`;
+            await sendCapture(blob, i === 0);
+        }
+        await commitOutputs();
+        setStatus('8 张环拍已送入 IMAGE 输出', 'ok');
+    } catch (error) {
+        setStatus(`环拍输出失败：${error.message}`, 'error');
+    } finally {
+        camera.position.copy(originalPosition);
+        controls.enabled = true;
+        isCapturing = false;
+        restoreCanvas(state);
+        setBusy(false);
+    }
+}
+
+function pickVideoMime() {
+    if (typeof MediaRecorder === 'undefined') return '';
+    const candidates = [
+        'video/mp4;codecs=avc1.42E01E',
+        'video/mp4',
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm',
+    ];
+    return candidates.find((type) => MediaRecorder.isTypeSupported(type)) || '';
+}
+
+// Recording a full 360° export needs MediaRecorder plus canvas.captureStream and
+// at least one supported container.  Embedded webviews and older browsers lack
+// one of them, and the user would only find out after pressing 导出视频, so the
+// viewer checks once and says so in the empty state instead.
+function detectVideoSupport() {
+    if (typeof MediaRecorder === 'undefined') {
+        return { ok: false, reason: '浏览器缺少 MediaRecorder 录像能力' };
+    }
+    const canvasProto = typeof HTMLCanvasElement !== 'undefined' ? HTMLCanvasElement.prototype : null;
+    if (!canvasProto || typeof canvasProto.captureStream !== 'function') {
+        return { ok: false, reason: '浏览器不支持画布视频捕获' };
+    }
+    if (!pickVideoMime()) {
+        return { ok: false, reason: '浏览器没有可用的视频编码格式' };
+    }
+    return { ok: true, reason: '' };
+}
+
+const videoSupport = detectVideoSupport();
+
+// Empty-state copy: only browsers that can actually export a video are told to
+// wait for an upstream IMAGE; the others get the "switch browser" hint first so
+// they do not sit there waiting for a feature that cannot work.
+function renderViewerEmpty() {
+    els.viewerEmpty.classList.toggle('unsupported', !videoSupport.ok);
+    els.viewerEmpty.innerHTML = videoSupport.ok
+        ? '等待上游 IMAGE 输入…<br>运行工作流后，这里会显示 360° 全景预览。'
+        : `<strong>当前浏览器不支持视频导出</strong>${videoSupport.reason}，请更换 Chrome / Edge 等浏览器后重新打开本页面。<br>（预览与截图仍可正常使用）`;
+}
+
+function applyVideoSupport() {
+    if (videoSupport.ok) return;
+    els.btnVideo.disabled = true;
+    els.btnVideo.title = `当前浏览器不支持视频导出：${videoSupport.reason}。请更换 Chrome / Edge 等浏览器。`;
+}
+
+async function startVideoExport() {
+    if (isBusy || !sphereMaterial.map) return;
+    if (!videoSupport.ok) {
+        setStatus(`当前浏览器不支持视频导出：${videoSupport.reason}，请更换 Chrome / Edge`, 'error');
+        return;
+    }
+    const mimeType = pickVideoMime();
+    if (!mimeType) {
+        setStatus('没有可用的视频编码格式', 'error');
+        return;
+    }
+
+    setBusy(true, '准备导出视频...');
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    const state = captureCanvas(settings.videoW, settings.videoH);
+    isCapturing = true;
+    controls.enabled = false;
+    exportChunks = [];
+    exportCancelled = false;
+
+    try {
+        exportStream = renderer.domElement.captureStream(settings.fps);
+        mediaRecorder = new MediaRecorder(exportStream, {
+            mimeType,
+            videoBitsPerSecond: 8 * 1024 * 1024,
+        });
+        mediaRecorder.ondataavailable = (event) => {
+            if (event.data && event.data.size) exportChunks.push(event.data);
+        };
+        mediaRecorder.onerror = (event) => {
+            console.error('Recorder error', event);
+            exportCancelled = true;
+            finishVideoExport();
+        };
+        mediaRecorder.onstop = handleRecorderStop;
+        mediaRecorder.start(1000);
+
+        els.loadingTrack.classList.remove('hidden');
+        els.loadingBar.style.width = '0%';
+        els.btnCancel.classList.remove('hidden');
+        videoExport = {
+            startTime: performance.now(),
+            durationMs: Math.max(2000, Math.round(360 / rotateSpeed * 1000)),
+            rotatedAngle: 0,
+            mimeType,
+            state,
+        };
+        setStatus(`正在录制 360° 视频，约 ${Math.round(videoExport.durationMs / 1000)} 秒...`);
+    } catch (error) {
+        exportCancelled = true;
+        setStatus(`视频导出失败：${error.message}`, 'error');
+        finishVideoExport();
+    }
+}
+
+function finishVideoExport() {
+    if (!videoExport && !mediaRecorder) return;
+    if (videoExport) pendingVideoInfo = videoExport;
+    videoExport = null;
+    els.loadingBar.style.width = '100%';
+    if (mediaRecorder && mediaRecorder.state !== 'inactive') {
+        try { mediaRecorder.stop(); } catch (e) { handleRecorderStop(); }
+    } else {
+        handleRecorderStop();
+    }
+}
+
+async function handleRecorderStop() {
+    const cancelled = exportCancelled;
+    const chunks = exportChunks.slice();
+    const info = videoExport || pendingVideoInfo;
+    pendingVideoInfo = null;
+
+    if (exportStream) {
+        exportStream.getTracks().forEach((track) => track.stop());
+        exportStream = null;
+    }
+    mediaRecorder = null;
+    exportChunks = [];
+
+    if (!cancelled && chunks.length) {
+        try {
+            const type = info?.mimeType || chunks[0].type || 'video/webm';
+            const blob = new Blob(chunks, { type });
+            const headers = {
+                'X-Iocui360-Node': config.nodeId,
+                'X-Iocui360-Mime': type,
+                'Content-Type': type,
+            };
+            const data = await apiJson(`${config.host}/iocui360/video`, { method: 'POST', headers, body: blob });
+            if (data && data.video_fresh === false) {
+                setStatus('录制过程中全景图已更换，这段视频已作废，请重新导出');
+            } else {
+                await commitOutputs('video');
+                setStatus('视频已送入 VIDEO 输出', 'ok');
+            }
+        } catch (error) {
+            setStatus(`视频输出失败：${error.message}`, 'error');
+        }
+    } else if (cancelled) {
+        setStatus('已取消视频导出');
+    }
+
+    els.loadingTrack.classList.add('hidden');
+    els.btnCancel.classList.add('hidden');
+
+    if (info?.state) {
+        restoreCanvas(info.state);
+        controls.enabled = true;
+    }
+    isCapturing = false;
+    setBusy(false);
+    resizeRenderer();
+}
+
+function toggleAutoRotate() {
+    if (isBusy) return;
+    autoRotate = !autoRotate;
+    els.btnRotate.classList.toggle('active', autoRotate);
+    els.btnRotate.textContent = autoRotate ? '停止旋转' : '自动旋转';
+}
+
+function updateVideoHint() {
+    if (!videoSupport.ok) {
+        els.btnVideo.title = `当前浏览器不支持视频导出：${videoSupport.reason}。请更换 Chrome / Edge 等浏览器。`;
+        return;
+    }
+    els.btnVideo.title = `录制完整 360° 旋转视频，约 ${Math.round(360 / rotateSpeed)} 秒`;
+}
+
+els.tabs.original.addEventListener('click', () => switchTab('original'));
+els.tabs.browser.addEventListener('click', () => switchTab('browser'));
+
+els.originalImage.addEventListener('click', () => {
+    if (els.originalImage.src) window.open(els.originalImage.src, '_blank');
+});
+
+$('btn-shot').addEventListener('click', () => queueManualAction('image'));
+$('btn-auto').addEventListener('click', () => queueManualAction('auto'));
+$('btn-video').addEventListener('click', () => queueManualAction('video'));
+els.btnRotate.addEventListener('click', toggleAutoRotate);
+els.btnReset.addEventListener('click', resetView);
+$('btn-cancel').addEventListener('click', () => {
+    exportCancelled = true;
+    els.btnCancel.disabled = true;
+    els.loadingText.textContent = '正在取消导出...';
+    finishVideoExport();
+});
+
+els.speed.addEventListener('input', () => {
+    rotateSpeed = Number(els.speed.value);
+    els.speedValue.textContent = `${rotateSpeed}°/s`;
+    updateVideoHint();
+});
+
+$('btn-settings').addEventListener('click', () => els.settings.classList.toggle('hidden'));
+['cfg-shot-w', 'cfg-shot-h', 'cfg-quality', 'cfg-video-w', 'cfg-video-h', 'cfg-fps'].forEach((id) => {
+    $(id).addEventListener('change', saveSettings);
+});
+
+window.addEventListener('message', (event) => {
+    const data = event.data;
+    if (!data || data.source !== 'iocui360-extension') return;
+    if (data.type === 'config') {
+        config.nodeId = String(data.nodeId ?? '');
+        config.host = data.host || config.host;
+        els.nodeBadge.textContent = config.nodeId ? `节点 ${config.nodeId}` : '';
+        previewSig = null;
+        showingEmpty = false;
+        refreshPreview(true);
+    } else if (data.type === 'request_capture') {
+        pendingRunCapture = true;
+        captureForRun();
+    } else if (data.type === 'request_video') {
+        // A screenshot / ring-shot button is waiting for its sync run: that run
+        // only refreshes the panorama, so a queued "record" must not fire.
+        if (pendingManualAction && pendingManualAction !== 'video') return;
+        // Queued, not started: settleRunActions() records only after the
+        // screenshot for this run has been taken.
+        pendingRunVideo = true;
+        settleRunActions();
+    } else if (data.type === 'node_executed') {
+        // Only reload when the incoming panorama actually changed. Reloading
+        // unconditionally would reset the camera angle after every run.
+        runStaleCapture = pendingRunCapture;
+        pendingRunCapture = false;
+        runLoadsBefore = panoramaLoadCount;
+        settleRunActions();
+    }
+});
+
+window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && videoExport) $('btn-cancel').click();
+});
+
+// Right-drag is used by the orbit controls and the canvas is being recorded
+// during an export, so the browser context menu has no business popping up in
+// the viewer.  Text inputs keep the native menu (paste / spell check).
+document.addEventListener('contextmenu', (event) => {
+    const target = event.target;
+    if (target instanceof Element && target.closest('input, textarea, select')) return;
+    event.preventDefault();
+});
+
+function applyUrlConfig() {
+    const params = new URLSearchParams(location.search);
+    if (params.has('node')) config.nodeId = params.get('node') || '';
+}
+
+// The three output buttons only make sense inside the node: they push the shot
+// / recording into the node state and the frontend extension then runs the save
+// nodes.  The standalone preview window (opened with the 🌐 button) has no
+// extension, so nothing would consume them.  They are therefore hidden by
+// default in the markup and enabled only when embedded — doing it the other way
+// round made them flash for a frame before being hidden.
+function applyEmbeddedMode() {
+    if (window.parent === window) return;
+    ['btn-shot', 'btn-auto', 'btn-video'].forEach((id) => $(id).classList.remove('hidden'));
+}
+
+readSettings();
+applyUrlConfig();
+applyEmbeddedMode();
+initThreeJS();
+applyVideoSupport();
+renderViewerEmpty();
+updateVideoHint();
+setStatus(videoSupport.ok ? '就绪' : `当前浏览器不支持视频导出：${videoSupport.reason}`);
+postToParent('ready', { nodeId: config.nodeId });
+postToParent('tab', { tab: 'browser' });
+refreshPreview(true);
+
+// Keep the preview in sync without polling the filesystem.
+setInterval(() => {
+    if (!isBusy && !videoExport) refreshPreview();
+}, 1500);
+
+// Coming back to the viewer after the node was hidden (collapsed node, other
+// tab, minimised window) re-checks right away so a swapped source shows up
+// without waiting for the next tick.
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && !videoExport) refreshPreview();
+});
+window.addEventListener('focus', () => refreshPreview());
+</script>
+</body>
+</html>
