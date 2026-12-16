@@ -443,16 +443,26 @@ app.registerExtension({
             iframe.style.cssText = "width:100%;height:100%;border:0;display:block;background:#181817;";
             iframe.__iocuiNodeId = node.id;
 
-            const widget = node.addDOMWidget("全景预览", "iocui360-panorama", iframe, {
+            // 节点外框最小大小，单位是 LiteGraph 画布像素
+            const MIN_NODE_WIDTH = 700;
+            const MIN_NODE_HEIGHT = 760;
+			node.constructor.min_width = MIN_NODE_WIDTH;
+			node.constructor.min_height = MIN_NODE_HEIGHT;
+			node.onResize = function (size) {
+			  if (size[0] < MIN_NODE_WIDTH) {
+				size[0] = MIN_NODE_WIDTH;
+			  }
+              if (size[1] < MIN_NODE_HEIGHT) {
+				size[1] = MIN_NODE_HEIGHT;
+			  }
+			};
+
+            node.addDOMWidget("全景预览", "iocui360-panorama", iframe, {
                 serialize: false,
                 hideOnZoom: true,
                 getValue() { return ""; },
                 setValue() { /* read-only */ },
             });
-
-            widget.computeSize = function (width) {
-                return [width, 520];
-            };
 
             // Always-visible entry point: works even when the iframe is hidden
             // on zoom out or blocked by a browser policy.
@@ -477,8 +487,8 @@ app.registerExtension({
                 return originalOnRemoved?.apply(this, args);
             };
 
-            if (node.size && node.size[0] < 760) node.size[0] = 760;
-            if (node.size && node.size[1] < 780) node.size[1] = 780;
+            if (node.size && node.size[0] < MIN_NODE_WIDTH) node.size[0] = MIN_NODE_WIDTH;
+            if (node.size && node.size[1] < MIN_NODE_HEIGHT) node.size[1] = MIN_NODE_HEIGHT;
         });
 
         chainCallback(nodeType.prototype, "onExecuted", function (ui) {
