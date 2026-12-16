@@ -247,7 +247,7 @@
         <div id="canvas-container"></div>
         <div id="viewer-empty" class="viewer-empty">等待节点输入全景图<br>运行工作流后，这里会显示 360° 全景预览。</div>
 
-        <div class="controls" id="controls-panel">
+        <div class="controls hidden" id="controls-panel">
             <button id="btn-shot" class="tool-btn primary hidden" type="button" title="截取当前视角并作为 IMAGE 输出">当前视角截图</button>
             <button id="btn-auto" class="tool-btn hidden" type="button" title="每隔45度截取一张，共8张，作为 IMAGE 输出">自动截图 8 张</button>
             <button id="btn-rotate" class="tool-btn" type="button" title="开启/关闭自动环绕">自动旋转</button>
@@ -463,6 +463,7 @@ function refreshPreview(force = false) {
                     clearOriginalImage();
                     renderViewerEmpty();
                     els.viewerEmpty.classList.remove('hidden');
+                    els.controls.classList.add('hidden');
                     setStatus(videoSupport.ok
                         ? '等待上游 IMAGE 输入…'
                         : `当前浏览器不支持视频导出：${videoSupport.reason}`);
@@ -610,6 +611,7 @@ function loadPanorama(url, message = '正在加载全景图...') {
                 // default view.  Use the 复位视角 button to snap back.
                 if (firstLoad) applyDefaultView();
                 els.viewerEmpty.classList.add('hidden');
+                els.controls.classList.remove('hidden');
                 panoramaLoadCount += 1;
                 setBusy(false);
                 setStatus('全景图已就绪 · 截图/视频将输出到下游节点', 'ok');

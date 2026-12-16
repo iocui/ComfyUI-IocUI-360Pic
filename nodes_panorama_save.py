@@ -123,4 +123,9 @@ class IocUI360PanoramaSave:
         ui = dict(before)
         ui["video_delivered"] = video_delivered
         ui["video_pending"] = state.video_pending(node_id)
-        return {"ui": {"iocui360": ui}, "result": (image_output, video_output)}
+        # ComfyUI flattens every `ui` value one level:
+        # `ui = {k: [y for x in uis for y in x[k]] for k in uis[0].keys()}`.
+        # A bare dict would therefore reach the frontend as the list of its own
+        # key names; wrapping it in a one-item list keeps the snapshot intact
+        # (`ui.iocui360[0]` on the frontend).
+        return {"ui": {"iocui360": [ui]}, "result": (image_output, video_output)}

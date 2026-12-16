@@ -13,7 +13,7 @@ import { app } from "../../../scripts/app.js";
 
 const NODE_TYPE = "IocUI360PanoramaSave";
 const EXTENSION = "IocUI.360Pic.Preview";
-const PANORAMA_URL = "/extensions/ComfyUI-IocUI-360Pic/panorama.html";
+const PANORAMA_URL = "/extensions/ComfyUI-IocUI-360Pic/panorama.html?_t=202612161243";
 
 const frames = new Set();
 // Commits waiting for their follow-up save run, keyed "<nodeId>:<kind>".
@@ -28,6 +28,14 @@ let internalRun = false;
 const CAPTURE_TIMEOUT_MS = 6000;
 // Our node outputs: slot 0 = IMAGE (screenshots), slot 1 = VIDEO.
 const VIDEO_SLOT = 1;
+// Marker put into the options of runs this extension fires by itself (the
+// button sync run and the follow-up save run).  The module-level `internalRun`
+// flag alone is not reliable: other extensions wrap app.queuePrompt and at
+// least one defers the original call through `await`, so by the time this
+// extension's wrapper finally runs the flag has already been cleared and the
+// internal run looks like a run the user started.  The options object travels
+// through those wrappers untouched, so it carries the intent instead.
+const INTERNAL_OPTION = "__iocui360_internal";
 // Nodes that asked for a video export; the recording starts only after the
 // node has run, so it records the panorama the run just produced.
 const pendingVideoNodes = new Set();
@@ -140,7 +148,7 @@ function flushCommits() {
         if (!targets.length) return;
         try {
             internalRun = true;
-            app.queuePrompt(0, 1, { queueNodeIds: targets });
+            app.queuePrompt(0, 1, { queueNodeIds: targets, [INTERNAL_OPTION]: true });
         } catch (error) {
             console.warn("[IocUI360] follow-up save run failed", error);
         } finally {
@@ -369,7 +377,7 @@ function runPreviewOnly(nodeId) {
     markSyncRun(nodeId);
     try {
         internalRun = true;
-        app.queuePrompt(0, 1, { queueNodeIds: [String(nodeId)] });
+        app.queuePrompt(0, 1, { queueNodeIds: [String(nodeId)], [INTERNAL_OPTION]: true });
     } catch (error) {
         console.warn("[IocUI360] preview sync run failed", error);
     } finally {
@@ -383,7 +391,12 @@ function patchQueuePrompt() {
     if (typeof original !== "function") return;
 
     app.queuePrompt = async function (...args) {
-        if (internalRun) return original.apply(this, args);
+        const options = args[2];
+        const markedInternal = !!options
+            && typeof options === "object"
+            && !Array.isArray(options)
+            && options[INTERNAL_OPTION] === true;
+        if (internalRun || markedInternal) return original.apply(this, args);
 
         const { shots, videos } = actionTargetsForQueue(args);
         if (!shots.length && !videos.length) return original.apply(this, args);
